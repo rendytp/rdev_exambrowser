@@ -30,6 +30,18 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
   bool _blockHeadset = true;
   bool _headsetOn = false;
   bool _locked = false;
+  bool _allowLeave = false;
+  bool _confirmExit = false;
+  // Google dibuka di WebView TERPISAH, di atas halaman ujian. Halaman ujian
+  // tidak disentuh sama sekali, jadi jawaban & sesi tetap utuh saat kembali.
+  bool _googleMode = false;
+  WebViewController? _google;
+
+  // Ketuk rahasia (mode QR): jam x5 = buka Google, baterai x5 = kembali ke halaman awal
+  int _taps = 0;
+  int _tapTarget = -1; // 0 = jam, 1 = baterai
+  DateTime? _lastTap;
+  Timer? _exitTimer;
   bool _loading = false;
   bool _ready = false;
   bool _urlError = false;
@@ -49,11 +61,12 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
     _lockDomain = strict ? true : await SettingsStore.getLockDomain();
     _blockHeadset = strict ? true : await SettingsStore.getBlockHeadset();
     _maxViolations = strict ? 1 : await SettingsStore.getMaxViolations();
+    _allowLeave = strict ? false : await SettingsStore.getAllowLeave();
 
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    await SystemChrome.setEnabledSystemUIMode(
+        _allowLeave ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky);
     await WakelockPlus.enable();
     await KioskService.secure(true);
-    await KioskService.lock();
 
     _web = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -91,6 +104,41 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
     if (mounted) setState(() => _ready = true);
   }
 
+  void _secretTap(int target) {
+    final now = DateTime.now();
+    if (_tapTarget != target ||
+        _lastTap == null ||
+        now.difference(_lastTap!) > const Duration(seconds: 2)) {
+      _taps = 0;
+    }
+    _tapTarget = target;
+    _lastTap = now;
+    if (++_taps < 5) return;
+    _taps = 0;
+    if (target == 0) {
+      _openGoogle();
+    } else {
+      _backToStart();
+    }
+  }
+
+  void _openGoogle() {
+    _google ??= WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..loadRequest(Uri.parse('https://www.google.com'));
+    setState(() => _googleMode = true);
+    _toast('Halaman Google dibuka');
+  }
+
+  void _backToStart() {
+    // Tutup Google saja. Halaman ujian TIDAK di-load ulang.
+    setState(() {
+      _googleMode = false;
+      _google = null;
+    });
+    _toast('Kembali ke halaman awal');
+  }
+
   void _submit() {
     final u = parseExamUrl(_urlCtl.text);
     if (u == null) {
@@ -116,6 +164,7 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_allowLeave) return; // boleh keluar aplikasi: tidak dihitung pelanggaran
     if (state == AppLifecycleState.paused) {
       _violations++;
       HapticFeedback.vibrate();
@@ -132,10 +181,24 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _exit() async {
-    if (!await askAdminPin(context)) return;
+  /// Dipanggil tombol X dan tombol Back: tampilkan panel "Ketuk SELESAI untuk keluar".
+  /// Panggilan kedua (Back lagi) menutup panel.
+  void _exit() {
+    _exitTimer?.cancel();
+    if (_confirmExit) {
+      setState(() => _confirmExit = false);
+      return;
+    }
+    setState(() => _confirmExit = true);
+    _exitTimer = Timer(const Duration(seconds: 6), () {
+      if (mounted) setState(() => _confirmExit = false);
+    });
+  }
+
+  Future<void> _doExit() async {
+    _exitTimer?.cancel();
+    if (!_allowLeave && !await askAdminPin(context)) return;
     _headsetTimer?.cancel();
-    await KioskService.unlock();
     await KioskService.secure(false);
     await WakelockPlus.disable();
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -154,6 +217,7 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _headsetTimer?.cancel();
+    _exitTimer?.cancel();
     _urlCtl.dispose();
     super.dispose();
   }
@@ -171,10 +235,22 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
           child: Stack(children: [
             Column(children: [
               _showUrlBar ? _urlBar() : _qrBar(),
-              Expanded(child: _ready ? WebViewWidget(controller: _web) : const SizedBox()),
+              Expanded(
+                child: Stack(children: [
+                  if (_ready) Positioned.fill(child: WebViewWidget(controller: _web)),
+                  if (_googleMode && _google != null)
+                    Positioned.fill(
+                      child: ColoredBox(
+                        color: Colors.white,
+                        child: WebViewWidget(controller: _google!),
+                      ),
+                    ),
+                ]),
+              ),
               if (_showUrlBar) _statusBar(),
             ]),
             if (_loading) const Positioned(top: 0, left: 0, right: 0, child: LinearProgressIndicator(minHeight: 2)),
+            if (_confirmExit) _exitPrompt(),
             if (_headsetOn && _blockHeadset)
               _overlay(Icons.headset_off, 'Lepas headset / Bluetooth', 'Ujian dijeda sampai perangkat audio dilepas.'),
             if (_locked)
@@ -230,9 +306,17 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
   Widget _qrBar() => Padding(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
         child: Row(children: [
-          const SizedBox(
-            width: 64,
-            child: BatteryText(style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _secretTap(1),
+            child: const SizedBox(
+              width: 64,
+              height: 48,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: BatteryText(style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+              ),
+            ),
           ),
           Expanded(
             child: Center(
@@ -250,14 +334,57 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
               ),
             ),
           ),
-          const SizedBox(
-            width: 82,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: ClockText(style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _secretTap(0),
+            child: const SizedBox(
+              width: 82,
+              height: 48,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: ClockText(style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+              ),
             ),
           ),
         ]),
+      );
+
+  /// Panel keluar: [kembali]  Ketuk "SELESAI" untuk keluar  [selesai]
+  Widget _exitPrompt() => Positioned(
+        left: 0,
+        right: 0,
+        bottom: 56,
+        child: Center(
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            _promptBtn(Icons.arrow_back, 'Kembali', _exit),
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFA9C7CC),
+                borderRadius: BorderRadius.circular(28),
+                boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6)],
+              ),
+              child: const Text('Ketuk "SELESAI" untuk keluar',
+                  style: TextStyle(fontSize: 14, color: Color(0xFF1B2733))),
+            ),
+            _promptBtn(Icons.exit_to_app, 'Selesai', _doExit),
+          ]),
+        ),
+      );
+
+  Widget _promptBtn(IconData icon, String tip, VoidCallback onTap) => Tooltip(
+        message: tip,
+        child: Material(
+          color: const Color(0xFF14232B),
+          shape: const CircleBorder(),
+          elevation: 4,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            child: SizedBox(width: 56, height: 56, child: Icon(icon, color: Colors.white, size: 24)),
+          ),
+        ),
       );
 
   Widget _statusBar() {

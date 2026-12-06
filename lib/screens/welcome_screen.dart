@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../brand.dart';
-import '../widgets/status_widgets.dart';
 import 'home_screen.dart';
 
 class WelcomeScreen extends StatelessWidget {
@@ -13,7 +12,13 @@ class WelcomeScreen extends StatelessWidget {
       backgroundColor: const Color(0xFFF3F3F5),
       body: Stack(children: [
         Positioned.fill(child: CustomPaint(painter: _BlobsPainter())),
-        Positioned(top: size.height * 0.20, right: 24, child: const AppMark(size: 64)),
+        Positioned(top: size.height * 0.20, right: 24, child: Image.asset(
+              'assets/images/logo.png',
+              width: 70,
+              height: 70,
+              errorBuilder: (_, __, ___) =>
+                  const Icon(Icons.image_not_supported, size: 40, color: Colors.grey),
+            )),
         Positioned(
           left: 28,
           top: size.height * 0.38,

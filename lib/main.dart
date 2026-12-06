@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'brand.dart';
-import 'screens/welcome_screen.dart';
+import 'screens/splash_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -16,7 +16,7 @@ class ExamGuardApp extends StatelessWidget {
       title: kAppName,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(colorSchemeSeed: const Color(0xFF5C6BE0), useMaterial3: true),
-      home: const WelcomeScreen(),
+      home: const SplashScreen(),
     );
   }
 }

@@ -8,7 +8,7 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  bool _lockDomain = true, _blockHeadset = true;
+  bool _lockDomain = true, _blockHeadset = true, _allowLeave = true;
   int _max = 3;
   final _pin = TextEditingController();
 
@@ -18,6 +18,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     () async {
       _lockDomain = await SettingsStore.getLockDomain();
       _blockHeadset = await SettingsStore.getBlockHeadset();
+      _allowLeave = await SettingsStore.getAllowLeave();
       _max = await SettingsStore.getMaxViolations();
       if (mounted) setState(() {});
     }();
@@ -28,6 +29,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Pengaturan Pengawas')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
+        SwitchListTile(
+          title: const Text('Boleh keluar dari aplikasi'),
+          subtitle: const Text('Tanpa hitungan pelanggaran dan keluar tanpa PIN. Mode Prioritas tetap ketat.'),
+          value: _allowLeave,
+          onChanged: (v) {
+            setState(() => _allowLeave = v);
+            SettingsStore.setAllowLeave(v);
+          },
+        ),
         SwitchListTile(
           title: const Text('Kunci ke domain ujian'),
           subtitle: const Text('Blokir pindah ke situs lain'),

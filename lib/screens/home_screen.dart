@@ -1,5 +1,13 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../brand.dart';
+import '../services/settings_store.dart';
+import '../services/url_utils.dart';
+import 'exam_screen.dart';
+import 'pin_dialog.dart';
+import 'qr_screen.dart';
+import 'settings_screen.dart';
 
 const kPrimary = Color(0xFF8387FF); // warna latar & tombol
 const kIconBg = Color(0xFFCDD0FF); // kotak ikon menu
@@ -46,6 +54,63 @@ class _HomeScreenState extends State<HomeScreen> {
     _slider?.cancel();
     _pageCtrl.dispose();
     super.dispose();
+  }
+
+  void _toast(String m) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(m)));
+  }
+
+  void _openExam(ExamMode mode, [Uri? url]) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => ExamScreen(mode: mode, url: url)));
+  }
+
+  Future<void> _scan() async {
+    final raw = await Navigator.push<String>(
+        context, MaterialPageRoute(builder: (_) => const QrScreen()));
+    if (raw == null || !mounted) return;
+    final uri = parseExamUrl(raw);
+    if (uri == null) {
+      _toast('QR bukan alamat web yang valid');
+      return;
+    }
+    await SettingsStore.setUrl(uri.toString());
+    if (!mounted) return;
+    _openExam(ExamMode.qr, uri);
+  }
+
+  void _developer() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Developer'),
+        content: Text('$kAppName\n$kTagline'),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              if (await askAdminPin(context) && mounted) {
+                Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
+              }
+            },
+            child: const Text('PENGATURAN'),
+          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('TUTUP')),
+        ],
+      ),
+    );
+  }
+
+  void _removeAds() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Hapus Iklan'),
+        content: const Text('Fitur ini belum tersedia.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('TUTUP'))],
+      ),
+    );
   }
 
   String _two(int n) => n.toString().padLeft(2, '0');
@@ -134,21 +199,21 @@ class _HomeScreenState extends State<HomeScreen> {
                             _banner(),
                             const SizedBox(height: 26),
                             _menuRow([
-                              _MenuItem('SCAN QRCODE', 'assets/images/ic_scan.png', Icons.qr_code_scanner, kIconBg, () {}),
-                              _MenuItem('MASUK URL', 'assets/images/ic_url.png', Icons.link, kIconBg, () {}),
-                              _MenuItem('MODE PRIORITAS', 'assets/images/ic_priority.png', Icons.tablet_android, kIconBg, () {}),
+                              _MenuItem('SCAN QRCODE', 'assets/images/ic_scan.png', Icons.qr_code_scanner, kIconBg, _scan),
+                              _MenuItem('MASUK URL', 'assets/images/ic_url.png', Icons.link, kIconBg, () => _openExam(ExamMode.url)),
+                              _MenuItem('MODE PRIORITAS', 'assets/images/ic_priority.png', Icons.tablet_android, kIconBg, () => _openExam(ExamMode.priority)),
                             ]),
                             const SizedBox(height: 14),
                             _menuRow([
-                              _MenuItem('DEVELOPER', 'assets/images/ic_developer.png', Icons.person, kIconBg, () {}),
-                              _MenuItem('KELUAR', 'assets/images/ic_exit.png', Icons.exit_to_app, kIconBgKeluar, () {}),
+                              _MenuItem('DEVELOPER', 'assets/images/ic_developer.png', Icons.person, kIconBg, _developer),
+                              _MenuItem('KELUAR', 'assets/images/ic_exit.png', Icons.exit_to_app, kIconBgKeluar, () => SystemNavigator.pop()),
                             ]),
                             const SizedBox(height: 14),
                             SizedBox(
                               width: 162,
                               height: 48,
                               child: ElevatedButton(
-                                onPressed: () {},
+                                onPressed: _removeAds,
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: kPrimary,
                                   foregroundColor: Colors.white,
