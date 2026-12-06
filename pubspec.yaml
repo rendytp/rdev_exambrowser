@@ -1,0 +1,23 @@
+name: examguard
+description: Browser ujian (CBT) dengan mode terkunci, deteksi keluar aplikasi, dan deteksi headset.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  webview_flutter: ^4.9.0
+  shared_preferences: ^2.3.2
+  wakelock_plus: ^1.2.8
+  mobile_scanner: ^5.2.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
